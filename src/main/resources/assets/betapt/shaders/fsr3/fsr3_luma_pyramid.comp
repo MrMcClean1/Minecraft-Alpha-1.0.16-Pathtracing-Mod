@@ -1,0 +1,232 @@
+
+#version 450
+// FidelityFX Super Resolution 3.1 upscaler, pass "luma_pyramid", ported to OpenGL for betapt.
+// Generated from AMD FidelityFX SDK v1.1.4 (MIT licence, see FSR3-LICENSE.txt) by scripts/fsr3gl/convert.py
+#include "fsr3/fsr3_common_head.glsl"
+    layout(binding = 11, std140)uniform cbFSR3UPSCALER_t
+#include "fsr3/fsr3_common_cb.glsl"
+layout(binding = 12, std140)uniform cbSPD_t
+{
+            uint mips;
+            uint numWorkGroups;
+              uvec2 workGroupOffset;
+              uvec2 renderSize;
+} cbSPD;
+        uint MipCount()
+{
+    return cbSPD . mips;
+}
+        uint NumWorkGroups()
+{
+    return cbSPD . numWorkGroups;
+}
+          uvec2 WorkGroupOffset()
+{
+    return cbSPD . workGroupOffset;
+}
+          uvec2 SPD_RenderSize()
+{
+    return cbSPD . renderSize;
+}
+layout(binding = 1)uniform sampler2D r_farthest_depth;
+         ivec2 GetFarthestDepthResourceDimensions()
+{
+ return textureSize(r_farthest_depth, 0). xy;
+}
+         float LoadFarthestDepth(ivec2 iPxPos)
+{
+    return texelFetch(r_farthest_depth, iPxPos, 0). x;
+}
+         float SampleFarthestDepth(vec2 fUV)
+{
+    return textureLod(r_farthest_depth, fUV, 0.0). x;
+}
+layout(binding = 10, r16f)uniform image2D rw_farthest_depth_mip1;
+void StoreFarthestDepthMip1(ivec2 iPxPos, float fDepth)
+{
+    imageStore(rw_farthest_depth_mip1, iPxPos, vec4(fDepth, 0.0, 0.0, 0.0));
+}
+layout(binding = 0)uniform sampler2D r_current_luma;
+         float LoadCurrentLuma(ivec2 iPxPos)
+{
+    return texelFetch(r_current_luma, iPxPos, 0). r;
+}
+         float SampleCurrentLuma(vec2 uv)
+{
+    return textureLod(r_current_luma, uv, 0.0). r;
+}
+         float SampleLanczos2Weight(float x)
+{
+    return 0.f;
+}
+layout(binding = 3, rgba32f)uniform image2D rw_frame_info;
+           vec4 LoadFrameInfo()
+{
+    return imageLoad(rw_frame_info, ivec2(0, 0));
+}
+void StoreFrameInfo(vec4 fInfo)
+{
+    imageStore(rw_frame_info, ivec2(0, 0), fInfo);
+}
+layout(binding = 4, rg16f)uniform image2D rw_spd_mip0;
+layout(binding = 5, rg16f)uniform image2D rw_spd_mip1;
+layout(binding = 6, rg16f)uniform image2D rw_spd_mip2;
+layout(binding = 7, rg16f)uniform image2D rw_spd_mip3;
+layout(binding = 8, rg16f)uniform image2D rw_spd_mip4;
+layout(binding = 9, rg16f)coherent uniform image2D rw_spd_mip5;
+           vec2 RWLoadPyramid(in ivec2 iPxPos, in uint index)
+{
+          if(index == 0){ return imageLoad(rw_spd_mip0, iPxPos). xy;};
+          if(index == 1){ return imageLoad(rw_spd_mip1, iPxPos). xy;};
+          if(index == 2){ return imageLoad(rw_spd_mip2, iPxPos). xy;};
+          if(index == 3){ return imageLoad(rw_spd_mip3, iPxPos). xy;};
+          if(index == 4){ return imageLoad(rw_spd_mip4, iPxPos). xy;};
+          if(index == 5){ return imageLoad(rw_spd_mip5, iPxPos). xy;};
+    return vec2(0.0, 0.0);
+}
+void StorePyramid(in ivec2 iPxPos, in vec2 outValue, in uint index)
+{
+           if(index == 0){ imageStore(rw_spd_mip0, iPxPos, vec4(outValue, 0.0, 0.0));};
+           if(index == 1){ imageStore(rw_spd_mip1, iPxPos, vec4(outValue, 0.0, 0.0));};
+           if(index == 2){ imageStore(rw_spd_mip2, iPxPos, vec4(outValue, 0.0, 0.0));};
+           if(index == 3){ imageStore(rw_spd_mip3, iPxPos, vec4(outValue, 0.0, 0.0));};
+           if(index == 4){ imageStore(rw_spd_mip4, iPxPos, vec4(outValue, 0.0, 0.0));};
+           if(index == 5){ imageStore(rw_spd_mip5, iPxPos, vec4(outValue, 0.0, 0.0));};
+}
+layout(binding = 2, r32ui)coherent uniform uimage2D rw_spd_global_atomic;
+void SPD_IncreaseAtomicCounter(inout uint spdCounter)
+{
+    spdCounter = imageAtomicAdd(rw_spd_global_atomic, ivec2(0, 0), 1);
+}
+void SPD_ResetAtomicCounter()
+{
+    imageStore(rw_spd_global_atomic, ivec2(0, 0), uvec4(0));
+}
+           const float FSR3UPSCALER_FP16_MIN = 6.10e-05f;
+           const float FSR3UPSCALER_FP16_MAX = 65504.0f;
+           const float FSR3UPSCALER_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_TONEMAP_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_FP32_MAX = 3.402823466e+38f;
+           const float FSR3UPSCALER_FP32_MIN = 1.175494351e-38f;
+           const float fReconstructedDepthBilinearWeightThreshold = FSR3UPSCALER_EPSILON * 10;
+         float ReconstructedDepthMvPxThreshold(float fNearestDepthInMeters)
+{
+    return ffxLerp(0.25f, 0.75f, ffxSaturate(fNearestDepthInMeters / 100.0f));
+}
+           const float fUpsampleLanczosWeightScale = 1.0f / 16.0f;
+           const float fAverageLanczosWeightPerFrame = 0.74f * fUpsampleLanczosWeightScale;
+           const float fAccumulationMaxOnMotion = 3.0f * fUpsampleLanczosWeightScale;
+           const int iShadingChangeMipStart = 0;
+           const float fShadingChangeSamplePow = 1.0f / 1.0f;
+           const float fLockThreshold = 1.0f;
+           const float fLockMax = 2.0f;
+           const int REACTIVE = 0;
+           const int DISOCCLUSION = 1;
+           const int SHADING_CHANGE = 2;
+           const int ACCUMULAION = 3;
+           const int FRAME_INFO_EXPOSURE = 0;
+           const int FRAME_INFO_LOG_LUMA = 1;
+           const int FRAME_INFO_SCENE_AVERAGE_LUMA = 2;
+         bool TonemapFirstFrame()
+{
+    const bool bEnabled = true;
+    return FrameIndex()== 0 && bEnabled;
+}
+         float AverageLanczosWeightPerFrame()
+{
+    return 0.74f;
+}
+         ivec2 ShadingChangeRenderSize()
+{
+    return ivec2(RenderSize()* 0.5f);
+}
+         ivec2 ShadingChangeMaxRenderSize()
+{
+    return ivec2(MaxRenderSize()* 0.5f);
+}
+         ivec2 PreviousFrameShadingChangeRenderSize()
+{
+    return ivec2(PreviousFrameRenderSize()* 0.5f);
+#include "fsr3/fsr3_common_post.glsl"
+              shared uint spdCounter;
+void SpdIncreaseAtomicCounter(uint slice)
+{
+    SPD_IncreaseAtomicCounter(spdCounter);
+}
+        uint SpdGetAtomicCounter()
+{
+    return spdCounter;
+}
+void SpdResetAtomicCounter(uint slice)
+{
+    SPD_ResetAtomicCounter();
+}
+              shared float spdIntermediateR[16][16];
+              shared float spdIntermediateG[16][16];
+              shared float spdIntermediateB[16][16];
+              shared float spdIntermediateA[16][16];
+           const int LOG_LUMA = 0;
+           const int LUMA = 1;
+           const int DEPTH_IN_METERS = 2;
+           vec4 SpdLoadSourceImage(vec2 iPxPos, uint slice)
+{
+    const ivec2 iPxSamplePos = ClampLoad(ivec2(iPxPos), ivec2(0, 0), ivec2(RenderSize()));
+    const float fLuma = LoadCurrentLuma(iPxSamplePos);
+    const float fLogLuma = ffxMax(FSR3UPSCALER_EPSILON, log(fLuma));
+    const float fFarthestDepthInMeters = LoadFarthestDepth(iPxSamplePos);
+               vec4 fOutput = vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    fOutput[LOG_LUMA]= fLogLuma;
+    fOutput[LUMA]= fLuma;
+    fOutput[DEPTH_IN_METERS]= fFarthestDepthInMeters;
+    return fOutput;
+}
+           vec4 SpdLoad(ivec2 tex, uint slice)
+{
+    return vec4(RWLoadPyramid(tex, 5), 0, 0);
+}
+           vec4 SpdReduce4(vec4 v0, vec4 v1, vec4 v2, vec4 v3)
+{
+    return(v0 + v1 + v2 + v3)* 0.25f;
+}
+void SpdStore(ivec2 pix, vec4 outValue, uint index, uint slice)
+{
+    if(index == 5)
+    {
+        StorePyramid(pix, outValue . xy, index);
+    }
+    else if(index == 0){
+        StoreFarthestDepthMip1(pix, outValue[DEPTH_IN_METERS]);
+    }
+    if(index == MipCount()- 1){
+        if(all(equal(pix, ivec2(0, 0))))
+        {
+                       vec4 frameInfo = LoadFrameInfo();
+            const float fSceneAvgLuma = outValue[LUMA];
+            const float fPrevLogLuma = frameInfo[FRAME_INFO_LOG_LUMA];
+                     float fLogLuma = outValue[LOG_LUMA];
+            if(fPrevLogLuma < resetAutoExposureAverageSmoothing)
+            {
+                fLogLuma = fPrevLogLuma +(fLogLuma - fPrevLogLuma)*(1.0f - exp(- DeltaTime()));
+                fLogLuma = ffxMax(0.0f, fLogLuma);
+            }
+            frameInfo[FRAME_INFO_EXPOSURE]= ComputeAutoExposureFromLavg(fLogLuma);
+            frameInfo[FRAME_INFO_LOG_LUMA]= fLogLuma;
+            frameInfo[FRAME_INFO_SCENE_AVERAGE_LUMA]= fSceneAvgLuma;
+            StoreFrameInfo(frameInfo);
+        }
+#include "fsr3/fsr3_spd_common.glsl"
+void ComputeAutoExposure(uvec3 WorkGroupId, uint LocalThreadIndex)
+{
+    SpdDownsample(
+                  uvec2(WorkGroupId . xy),
+                uint(LocalThreadIndex),
+                uint(MipCount()),
+                uint(NumWorkGroups()),
+                uint(WorkGroupId . z),
+                  uvec2(WorkGroupOffset()));
+}
+                            layout(local_size_x = 256, local_size_y = 1, local_size_z = 1)in;
+void main()
+{
+    ComputeAutoExposure(gl_WorkGroupID, gl_LocalInvocationIndex);
+}

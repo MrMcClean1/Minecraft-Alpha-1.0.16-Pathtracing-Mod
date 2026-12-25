@@ -1,0 +1,340 @@
+
+#version 450
+// FidelityFX Super Resolution 3.1 upscaler, pass "prepare_reactivity", ported to OpenGL for betapt.
+// Generated from AMD FidelityFX SDK v1.1.4 (MIT licence, see FSR3-LICENSE.txt) by scripts/fsr3gl/convert.py
+#include "fsr3/fsr3_common_head.glsl"
+    layout(binding = 12, std140)uniform cbFSR3UPSCALER_t
+#include "fsr3/fsr3_common_cb.glsl"
+layout(binding = 3)uniform sampler2D r_reactive_mask;
+         float LoadReactiveMask(ivec2 iPxPos)
+{
+ return texelFetch(r_reactive_mask, ivec2(iPxPos), 0). r * cbFSR3Upscaler . fReactivenessScale;
+}
+         ivec2 GetReactiveMaskResourceDimensions()
+{
+    return textureSize(r_reactive_mask, 0). xy;
+}
+         float SampleReactiveMask(vec2 fUV)
+{
+ return textureLod(r_reactive_mask, fUV, 0.0). x * cbFSR3Upscaler . fReactivenessScale;
+}
+layout(binding = 4)uniform sampler2D r_transparency_and_composition_mask;
+         float LoadTransparencyAndCompositionMask(uvec2 iPxPos)
+{
+ return texelFetch(r_transparency_and_composition_mask, ivec2(iPxPos), 0). r;
+}
+         ivec2 GetTransparencyAndCompositionMaskResourceDimensions()
+{
+    return textureSize(r_transparency_and_composition_mask, 0). xy;
+}
+         float SampleTransparencyAndCompositionMask(vec2 fUV)
+{
+    return textureLod(r_transparency_and_composition_mask, fUV, 0.0). x;
+}
+layout(binding = 5)uniform sampler2D r_accumulation;
+         float SampleAccumulation(vec2 fUV)
+{
+    return textureLod(r_accumulation, fUV, 0.0). x;
+}
+layout(binding = 11, r8)uniform image2D rw_accumulation;
+void StoreAccumulation(ivec2 iPxPos, float fAccumulation)
+{
+    imageStore(rw_accumulation, iPxPos, vec4(fAccumulation, 0.0, 0.0, 0.0));
+}
+layout(binding = 6)uniform sampler2D r_shading_change;
+         float LoadShadingChange(ivec2 iPxPos)
+{
+    return texelFetch(r_shading_change, iPxPos, 0). x * cbFSR3Upscaler . fShadingChangeScale;
+}
+         float SampleShadingChange(vec2 fUV)
+{
+    return textureLod(r_shading_change, fUV, 0.0). x * cbFSR3Upscaler . fShadingChangeScale;
+}
+layout(binding = 7)uniform sampler2D r_current_luma;
+         float LoadCurrentLuma(ivec2 iPxPos)
+{
+    return texelFetch(r_current_luma, iPxPos, 0). r;
+}
+         float SampleCurrentLuma(vec2 uv)
+{
+    return textureLod(r_current_luma, uv, 0.0). r;
+}
+layout(binding = 10, r8)uniform image2D rw_new_locks;
+         float LoadRwNewLocks(ivec2 iPxPos)
+{
+ return imageLoad(rw_new_locks, iPxPos). r;
+}
+void StoreNewLocks(ivec2 iPxPos, float newLock)
+{
+ imageStore(rw_new_locks, iPxPos, vec4(newLock, 0, 0, 0));
+}
+layout(binding = 0)uniform usampler2D r_reconstructed_previous_nearest_depth;
+         float LoadReconstructedPrevDepth(ivec2 iPxPos)
+{
+ return uintBitsToFloat(texelFetch(r_reconstructed_previous_nearest_depth, iPxPos, 0). r);
+}
+layout(binding = 1)uniform sampler2D r_dilated_motion_vectors;
+           vec2 LoadDilatedMotionVector(ivec2 iPxInput)
+{
+ return texelFetch(r_dilated_motion_vectors, iPxInput, 0). xy;
+}
+           vec2 SampleDilatedMotionVector(vec2 fUV)
+{
+    return textureLod(r_dilated_motion_vectors, fUV, 0.0). xy;
+}
+layout(binding = 2)uniform sampler2D r_dilated_depth;
+         float LoadDilatedDepth(ivec2 iPxInput)
+{
+ return texelFetch(r_dilated_depth, iPxInput, 0). r;
+}
+         float SampleDilatedDepth(vec2 fUV)
+{
+    return textureLod(r_dilated_depth, fUV, 0.0). r;
+}
+layout(binding = 8)uniform sampler2D r_input_exposure;
+         float Exposure()
+{
+          float exposure = texelFetch(r_input_exposure, ivec2(0, 0), 0). x;
+ if(exposure == 0.0){
+  exposure = 1.0;
+ }
+ return exposure;
+}
+         float SampleLanczos2Weight(float x)
+{
+    return 0.f;
+}
+layout(binding = 9, rgba8)writeonly uniform image2D rw_dilated_reactive_masks;
+void StoreDilatedReactiveMasks(in ivec2 iPxPos, in vec4 fDilatedReactiveMasks)
+{
+    imageStore(rw_dilated_reactive_masks, iPxPos, fDilatedReactiveMasks);
+}
+           const float FSR3UPSCALER_FP16_MIN = 6.10e-05f;
+           const float FSR3UPSCALER_FP16_MAX = 65504.0f;
+           const float FSR3UPSCALER_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_TONEMAP_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_FP32_MAX = 3.402823466e+38f;
+           const float FSR3UPSCALER_FP32_MIN = 1.175494351e-38f;
+           const float fReconstructedDepthBilinearWeightThreshold = FSR3UPSCALER_EPSILON * 10;
+         float ReconstructedDepthMvPxThreshold(float fNearestDepthInMeters)
+{
+    return ffxLerp(0.25f, 0.75f, ffxSaturate(fNearestDepthInMeters / 100.0f));
+}
+           const float fUpsampleLanczosWeightScale = 1.0f / 16.0f;
+           const float fAverageLanczosWeightPerFrame = 0.74f * fUpsampleLanczosWeightScale;
+           const float fAccumulationMaxOnMotion = 3.0f * fUpsampleLanczosWeightScale;
+           const int iShadingChangeMipStart = 0;
+           const float fShadingChangeSamplePow = 1.0f / 1.0f;
+           const float fLockThreshold = 1.0f;
+           const float fLockMax = 2.0f;
+           const int REACTIVE = 0;
+           const int DISOCCLUSION = 1;
+           const int SHADING_CHANGE = 2;
+           const int ACCUMULAION = 3;
+           const int FRAME_INFO_EXPOSURE = 0;
+           const int FRAME_INFO_LOG_LUMA = 1;
+           const int FRAME_INFO_SCENE_AVERAGE_LUMA = 2;
+         bool TonemapFirstFrame()
+{
+    const bool bEnabled = true;
+    return FrameIndex()== 0 && bEnabled;
+}
+         float AverageLanczosWeightPerFrame()
+{
+    return 0.74f;
+}
+         ivec2 ShadingChangeRenderSize()
+{
+    return ivec2(RenderSize()* 0.5f);
+}
+         ivec2 ShadingChangeMaxRenderSize()
+{
+    return ivec2(MaxRenderSize()* 0.5f);
+}
+         ivec2 PreviousFrameShadingChangeRenderSize()
+{
+    return ivec2(PreviousFrameRenderSize()* 0.5f);
+#include "fsr3/fsr3_common_post.glsl"
+         float ComputeDisocclusions(vec2 fUv, vec2 fMotionVector, float fCurrentDepthViewSpace)
+{
+    const float fNearestDepthInMeters = ffxMin(fCurrentDepthViewSpace * ViewSpaceToMetersFactor(), FSR3UPSCALER_FP16_MAX);
+    const float fReconstructedDeptMvThreshold = ReconstructedDepthMvPxThreshold(fNearestDepthInMeters);
+    fMotionVector *= float(Get4KVelocity(fMotionVector)> fReconstructedDeptMvThreshold);
+    const vec2 fReprojectedUv = fUv + fMotionVector;
+    const BilinearSamplingData bilinearInfo = GetBilinearSamplingData(fReprojectedUv, RenderSize());
+             float fDisocclusion = 0.0f;
+             float fWeightSum = 0.0f;
+             bool bPotentialDisocclusion = true;
+    for(int iSampleIndex = 0;iSampleIndex < 4 && bPotentialDisocclusion;iSampleIndex ++)
+    {
+        const ivec2 iOffset = bilinearInfo . iOffsets[iSampleIndex];
+        const ivec2 iSamplePos = ClampLoad(bilinearInfo . iBasePos, iOffset, ivec2(RenderSize()));
+        if(IsOnScreen(iSamplePos, RenderSize())){
+            const float fWeight = bilinearInfo . fWeights[iSampleIndex];
+            if(fWeight > fReconstructedDepthBilinearWeightThreshold){
+                const float fPrevNearestDepthViewSpace = GetViewSpaceDepth(LoadReconstructedPrevDepth(iSamplePos));
+                const float fDepthDifference = fCurrentDepthViewSpace - fPrevNearestDepthViewSpace;
+                bPotentialDisocclusion = bPotentialDisocclusion &&(fDepthDifference > FSR3UPSCALER_FP32_MIN);
+                if(bPotentialDisocclusion){
+                    const float fHalfViewportWidth = length(vec2(RenderSize())* 0.5f);
+                    const float fDepthThreshold = ffxMax(fCurrentDepthViewSpace, fPrevNearestDepthViewSpace);
+                    const float Ksep = 1.37e-05f;
+                    const float fRequiredDepthSeparation = Ksep * fHalfViewportWidth * fDepthThreshold;
+                    fDisocclusion += ffxSaturate(float(fRequiredDepthSeparation / fDepthDifference))* fWeight;
+                    fWeightSum += fWeight;
+                }
+            }
+        }
+    }
+    fDisocclusion =(bPotentialDisocclusion && fWeightSum > 0)? ffxSaturate(1.0f - fDisocclusion / fWeightSum): 0.0f;
+    return fDisocclusion;
+}
+         float ComputeMotionDivergence(vec2 fUv, vec2 fMotionVector, float fCurrentDepthSample)
+{
+    const ivec2 iPxReprojectedPos = ivec2((fUv + fMotionVector)* RenderSize());
+    const float fReprojectedDepth = LoadDilatedDepth(iPxReprojectedPos);
+    const vec2 fReprojectedMotionVector = LoadDilatedMotionVector(iPxReprojectedPos);
+    const float fReprojectedVelocity = Get4KVelocity(fReprojectedMotionVector);
+    const float f4KVelocity = Get4KVelocity(fMotionVector);
+    const float fMaxLen = max(length(fMotionVector), length(fReprojectedMotionVector));
+    const float fNucleusDepthInMeters = GetViewSpaceDepthInMeters(fReprojectedDepth);
+    const float fCurrentDepthInMeters = GetViewSpaceDepthInMeters(fCurrentDepthSample);
+    const float fDistanceFactor = MinDividedByMax(fNucleusDepthInMeters, fCurrentDepthInMeters);
+    const float fVelocityFactor = ffxSaturate(f4KVelocity / 10.0f);
+    const float fMotionVectorFieldConfidence =(1.0f - ffxSaturate(fReprojectedVelocity / f4KVelocity))* fDistanceFactor * fVelocityFactor;
+    return fMotionVectorFieldConfidence;
+}
+         float DilateReactiveMasks(ivec2 iPxPos, vec2 fUv)
+{
+             float fDilatedReactiveMasks = 0.0f;
+    for(int y = - 1;y <= 1;y ++)
+    {
+        for(int x = - 1;x <= 1;x ++)
+        {
+            const ivec2 sampleCoord = ClampLoad(iPxPos, ivec2(x, y), ivec2(RenderSize()));
+            fDilatedReactiveMasks = ffxMax(fDilatedReactiveMasks, LoadReactiveMask(sampleCoord));
+        }
+    }
+    return fDilatedReactiveMasks;
+}
+         float DilateTransparencyAndCompositionMasks(ivec2 iPxPos, vec2 fUv)
+{
+    const vec2 fUvTransparencyAndCompositionMask = ClampUv(fUv, RenderSize(), GetTransparencyAndCompositionMaskResourceDimensions());
+    return SampleTransparencyAndCompositionMask(fUvTransparencyAndCompositionMask);
+}
+         float ComputeThinFeatureConfidence(ivec2 iPxPos)
+{
+    const int iNucleusIndex = 0;
+    const int iSampleCount = 9;
+    const ivec2 iSampleOffsets[iSampleCount]= {
+                 ivec2(+ 0, + 0),
+                 ivec2(- 1, - 1),
+                 ivec2(+ 0, - 1),
+                 ivec2(+ 1, - 1),
+                 ivec2(- 1, + 0),
+                 ivec2(+ 1, + 0),
+                 ivec2(- 1, + 1),
+                 ivec2(+ 0, + 1),
+                 ivec2(+ 1, + 1),
+    };
+             float fSamples[iSampleCount];
+             float fLumaMin = FSR3UPSCALER_FP32_MAX;
+             float fLumaMax = FSR3UPSCALER_FP32_MIN;
+    for(int iSampleIndex = 0;iSampleIndex < iSampleCount;++ iSampleIndex){
+        const ivec2 iPxSamplePos = ClampLoad(iPxPos, iSampleOffsets[iSampleIndex], ivec2(RenderSize()));
+        fSamples[iSampleIndex]= LoadCurrentLuma(iPxSamplePos)* Exposure();
+        fLumaMin = ffxMin(fLumaMin, fSamples[iSampleIndex]);
+        fLumaMax = ffxMax(fLumaMax, fSamples[iSampleIndex]);
+    }
+    const float fThreshold = 0.9f;
+             float fDissimilarLumaMin = FSR3UPSCALER_FP32_MAX;
+             float fDissimilarLumaMax = 0;
+            uint uPatternMask =(1U << iNucleusIndex);
+    const uint uNumRejectionMasks = 4;
+    const uint uRejectionMasks[uNumRejectionMasks]= {
+                (1U << 1)|(1U << 2)|(1U << 4)|(1U << iNucleusIndex),
+                (1U << 2)|(1U << 3)|(1U << 5)|(1U << iNucleusIndex),
+                (1U << 4)|(1U << 6)|(1U << 7)|(1U << iNucleusIndex),
+                (1U << 5)|(1U << 7)|(1U << 8)|(1U << iNucleusIndex)
+    };
+           int iBitIndex = 1;
+    for(int iSampleIndex = 1;iSampleIndex < iSampleCount;++ iSampleIndex, ++ iBitIndex){
+        const float fDifference = abs(fSamples[iSampleIndex]- fSamples[iNucleusIndex])/(fLumaMax - fLumaMin);
+        if(fDifference < fThreshold)
+        {
+            uPatternMask |=(1U << iBitIndex);
+        }
+        else
+        {
+            fDissimilarLumaMin = ffxMin(fDissimilarLumaMin, fSamples[iSampleIndex]);
+            fDissimilarLumaMax = ffxMax(fDissimilarLumaMax, fSamples[iSampleIndex]);
+        }
+    }
+    const bool bIsRidge = fSamples[iNucleusIndex]> fDissimilarLumaMax || fSamples[iNucleusIndex]< fDissimilarLumaMin;
+    if((false)== bIsRidge)
+    {
+        return 0.0f;
+    }
+    for(int i = 0;i < uNumRejectionMasks;i ++)
+    {
+        if((uPatternMask & uRejectionMasks[i])== uRejectionMasks[i])
+        {
+            return 0.0f;
+        }
+    }
+    return 1.0f - fLumaMin / fLumaMax;
+}
+         float UpdateAccumulation(ivec2 iPxPos, vec2 fUv, vec2 fMotionVector, float fDisocclusion, float fShadingChange)
+{
+    const vec2 fReprojectedUv = fUv + fMotionVector;
+             float fAccumulation = 0.0f;
+    if(IsUvInside(fReprojectedUv)){
+        const vec2 fReprojectedUv_HW = ClampUv(fReprojectedUv, PreviousFrameRenderSize(), MaxRenderSize());
+        fAccumulation = ffxSaturate(SampleAccumulation(fReprojectedUv_HW));
+    }
+    const float fAccumulationAddedPerFrame = AccumulationAddedPerFrame();
+    fAccumulation = ffxLerp(fAccumulation, 0.0f, fShadingChange);
+    const float fMinDisocclusionAccumulation = MinDisocclusionAccumulation();
+    fAccumulation = ffxLerp(fAccumulation, ffxMin(fMinDisocclusionAccumulation, fAccumulation), fDisocclusion);
+    fAccumulation *= float(round(fAccumulation * 100.0f)> 1.0f);
+    const float fAccumulatedFramesToStore = ffxSaturate(fAccumulation + fAccumulationAddedPerFrame);
+    StoreAccumulation(iPxPos, fAccumulatedFramesToStore);
+    return fAccumulation;
+}
+         float ComputeShadingChange(vec2 fUv)
+{
+    const vec2 fShadingChangeUv = ClampUv(fUv - Jitter()/ RenderSize(), ShadingChangeRenderSize(), ShadingChangeMaxRenderSize());
+    const float fShadingChange = ffxSaturate(SampleShadingChange(fShadingChangeUv));
+    return fShadingChange;
+}
+void PrepareReactivity(ivec2 iPxPos)
+{
+    const vec2 fUv =(iPxPos + 0.5f)/ RenderSize();
+    const vec2 fMotionVector = LoadDilatedMotionVector(iPxPos);
+    const float f4KVelocity = Get4KVelocity(fMotionVector);
+    const vec2 fDilatedUv = fUv + fMotionVector;
+    const float fDilatedDepth = LoadDilatedDepth(iPxPos);
+    const float fDepthInMeters = GetViewSpaceDepthInMeters(fDilatedDepth);
+    const float fDisocclusion = ComputeDisocclusions(fUv, fMotionVector, GetViewSpaceDepth(fDilatedDepth));
+    const float fShadingChange = ffxMax(DilateReactiveMasks(iPxPos, fUv), ComputeShadingChange(fUv));
+    const float fMotionDivergence = ComputeMotionDivergence(fUv, fMotionVector, fDilatedDepth);
+    const float fDilatedTransparencyAndComposition = DilateTransparencyAndCompositionMasks(iPxPos, fUv);
+    const float fFinalReactiveness = ffxMax(fMotionDivergence, fDilatedTransparencyAndComposition);
+    const float fAccumulation = UpdateAccumulation(iPxPos, fUv, fMotionVector, fDisocclusion, fShadingChange);
+               vec4 fOutput;
+    fOutput[REACTIVE]= fFinalReactiveness;
+    fOutput[DISOCCLUSION]= fDisocclusion;
+    fOutput[SHADING_CHANGE]= fShadingChange;
+    fOutput[ACCUMULAION]= fAccumulation;
+    StoreDilatedReactiveMasks(iPxPos, fOutput);
+    const float fLockStrength = ComputeThinFeatureConfidence(iPxPos);
+    if(fLockStrength >(1.0f / 100.0f))
+    {
+        StoreNewLocks(ComputeHrPosFromLrPos(ivec2(iPxPos)), fLockStrength);
+    }
+}
+                            layout(local_size_x = 8, local_size_y = 8, local_size_z = 1)in;
+void main()
+{
+    PrepareReactivity(ivec2(gl_GlobalInvocationID . xy));
+}

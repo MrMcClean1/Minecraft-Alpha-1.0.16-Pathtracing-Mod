@@ -1,0 +1,16 @@
+build/
+.gradle/
+run/
+*.iml
+.idea/
+server-mod/build/
+server-mod/.gradle/
+server/minecraft_server.jar
+server/libraries/
+server/world/
+server/*.log
+server/*.lck
+server/alphapt-homes.properties
+server/banned-*.txt
+server/ops.txt
+server/players/

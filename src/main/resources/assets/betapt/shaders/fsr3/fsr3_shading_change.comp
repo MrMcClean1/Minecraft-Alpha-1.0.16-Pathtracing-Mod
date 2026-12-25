@@ -1,0 +1,108 @@
+
+#version 450
+// FidelityFX Super Resolution 3.1 upscaler, pass "shading_change", ported to OpenGL for betapt.
+// Generated from AMD FidelityFX SDK v1.1.4 (MIT licence, see FSR3-LICENSE.txt) by scripts/fsr3gl/convert.py
+#include "fsr3/fsr3_common_head.glsl"
+    layout(binding = 2, std140)uniform cbFSR3UPSCALER_t
+#include "fsr3/fsr3_common_cb.glsl"
+layout(binding = 0)uniform sampler2D r_spd_mips;
+         ivec2 GetSPDMipDimensions(uint uMipLevel)
+{
+ return textureSize(r_spd_mips, int(uMipLevel)). xy;
+}
+           vec2 SampleSPDMipLevel(vec2 fUV, uint mipLevel)
+{
+ return textureLod(r_spd_mips, fUV, float(mipLevel)). rg;
+}
+layout(binding = 1, r8)uniform image2D rw_shading_change;
+void StoreShadingChange(ivec2 iPxPos, float fShadingChange)
+{
+    imageStore(rw_shading_change, iPxPos, vec4(fShadingChange, 0.0, 0.0, 0.0));
+}
+         float SampleLanczos2Weight(float x)
+{
+    return 0.f;
+}
+           const float FSR3UPSCALER_FP16_MIN = 6.10e-05f;
+           const float FSR3UPSCALER_FP16_MAX = 65504.0f;
+           const float FSR3UPSCALER_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_TONEMAP_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_FP32_MAX = 3.402823466e+38f;
+           const float FSR3UPSCALER_FP32_MIN = 1.175494351e-38f;
+           const float fReconstructedDepthBilinearWeightThreshold = FSR3UPSCALER_EPSILON * 10;
+         float ReconstructedDepthMvPxThreshold(float fNearestDepthInMeters)
+{
+    return ffxLerp(0.25f, 0.75f, ffxSaturate(fNearestDepthInMeters / 100.0f));
+}
+           const float fUpsampleLanczosWeightScale = 1.0f / 16.0f;
+           const float fAverageLanczosWeightPerFrame = 0.74f * fUpsampleLanczosWeightScale;
+           const float fAccumulationMaxOnMotion = 3.0f * fUpsampleLanczosWeightScale;
+           const int iShadingChangeMipStart = 0;
+           const float fShadingChangeSamplePow = 1.0f / 1.0f;
+           const float fLockThreshold = 1.0f;
+           const float fLockMax = 2.0f;
+           const int REACTIVE = 0;
+           const int DISOCCLUSION = 1;
+           const int SHADING_CHANGE = 2;
+           const int ACCUMULAION = 3;
+           const int FRAME_INFO_EXPOSURE = 0;
+           const int FRAME_INFO_LOG_LUMA = 1;
+           const int FRAME_INFO_SCENE_AVERAGE_LUMA = 2;
+         bool TonemapFirstFrame()
+{
+    const bool bEnabled = true;
+    return FrameIndex()== 0 && bEnabled;
+}
+         float AverageLanczosWeightPerFrame()
+{
+    return 0.74f;
+}
+         ivec2 ShadingChangeRenderSize()
+{
+    return ivec2(RenderSize()* 0.5f);
+}
+         ivec2 ShadingChangeMaxRenderSize()
+{
+    return ivec2(MaxRenderSize()* 0.5f);
+}
+         ivec2 PreviousFrameShadingChangeRenderSize()
+{
+    return ivec2(PreviousFrameRenderSize()* 0.5f);
+#include "fsr3/fsr3_common_post.glsl"
+           const int s_MipLevelsToUse = 3;
+struct ShadingChangeLumaInfo
+{
+             float fSamples[s_MipLevelsToUse];
+};
+ShadingChangeLumaInfo ComputeShadingChangeLuma(ivec2 iPxPos, vec2 fUv, const ivec2 iCurrentSize)
+{
+    ShadingChangeLumaInfo info;
+    const vec2 fMipUv = ClampUv(fUv, ShadingChangeRenderSize(), GetSPDMipDimensions(0));
+    for(int iMipLevel = iShadingChangeMipStart;iMipLevel < s_MipLevelsToUse;iMipLevel ++){
+        const vec2 fSample = SampleSPDMipLevel(fMipUv, iMipLevel);
+        info . fSamples[iMipLevel]= abs(fSample . x * fSample . y);
+    }
+    return info;
+}
+void ShadingChange(ivec2 iPxPos)
+{
+    if(IsOnScreen(ivec2(iPxPos), ShadingChangeRenderSize())){
+        const vec2 fUv =(iPxPos + 0.5f)/ ShadingChangeRenderSize();
+        const vec2 fUvJittered = fUv + Jitter()/ RenderSize();
+        const ShadingChangeLumaInfo info = ComputeShadingChangeLuma(iPxPos, fUvJittered, ShadingChangeRenderSize());
+        const float fScale = 1.0f + iShadingChangeMipStart / s_MipLevelsToUse;
+                 float fShadingChange = 0.0f;
+        for(int iMipLevel = iShadingChangeMipStart;iMipLevel < s_MipLevelsToUse;iMipLevel ++)
+        {
+            if(info . fSamples[iMipLevel]> 0){
+                fShadingChange = ffxMax(fShadingChange, info . fSamples[iMipLevel])* fScale;
+            }
+        }
+        StoreShadingChange(iPxPos, ffxSaturate(fShadingChange));
+    }
+}
+                            layout(local_size_x = 8, local_size_y = 8, local_size_z = 1)in;
+void main()
+{
+    ShadingChange(ivec2(gl_GlobalInvocationID . xy));
+}

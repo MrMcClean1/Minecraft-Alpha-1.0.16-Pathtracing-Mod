@@ -1,0 +1,51 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.mrmcclean.betapt.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "EntityAccessor",
+    "CreeperAccessor",
+    "CraftingManagerAccessor",
+    "RecipeAccessor",
+    "WorldAccessor",
+    "PlayerDeathChestMixin"
+  ],
+  "server": [],
+  "client": [
+    "MinecraftMixin",
+    "WorldLightQueueAccessor",
+    "InGameHudMixin",
+    "GameRendererMixin",
+    "ChunkMixin",
+    "AppletCanvasMixin",
+    "VideoOptionsScreenMixin",
+    "ModelPartMixin",
+    "TextureManagerMixin",
+    "EntityRenderDispatcherMixin",
+    "BlockEntityRenderDispatcherMixin",
+    "ChatCaptureMixin",
+    "EntityRendererMixin",
+    "HeldItemRendererMixin",
+    "EntityLightMixin",
+    "WorldRendererAccessor",
+    "ScreenAccessor",
+    "GameOptionsMixin",
+    "WorldRendererMixin",
+    "WindowScaleMixin",
+    "ChunkSortMixin",
+    "ButtonWidgetAccessor",
+    "TessellatorCaptureMixin",
+    "TessellatorAccessor",
+    "InventoryControlsMixin",
+    "FurnaceInvoker",
+    "SmpConnectionPerfMixin",
+    "SmpClientNetMixin",
+    "SmpClientPlayerMixin",
+    "SmpDeathScreenMixin",
+    "SmpItemUseMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,203 @@
+
+#version 450
+// FidelityFX Super Resolution 3.1 upscaler, pass "luma_instability", ported to OpenGL for betapt.
+// Generated from AMD FidelityFX SDK v1.1.4 (MIT licence, see FSR3-LICENSE.txt) by scripts/fsr3gl/convert.py
+#include "fsr3/fsr3_common_head.glsl"
+    layout(binding = 9, std140)uniform cbFSR3UPSCALER_t
+#include "fsr3/fsr3_common_cb.glsl"
+layout(binding = 7, rgba16f)uniform image2D rw_luma_history;
+void StoreLumaHistory(ivec2 iPxPos, vec4 fLumaHistory)
+{
+ imageStore(rw_luma_history, iPxPos, fLumaHistory);
+}
+layout(binding = 4)uniform sampler2D r_luma_history;
+           vec4 LoadLumaHistory(ivec2 iPxPos)
+{
+    return texelFetch(r_luma_history, iPxPos, 0);
+}
+           vec4 SampleLumaHistory(vec2 fUV)
+{
+ return textureLod(r_luma_history, fUV, 0.0);
+}
+layout(binding = 5)uniform sampler2D r_farthest_depth_mip1;
+         ivec2 GetFarthestDepthMip1ResourceDimensions()
+{
+ return textureSize(r_farthest_depth_mip1, 0). xy;
+}
+         float LoadFarthestDepthMip1(ivec2 iPxPos)
+{
+    return texelFetch(r_farthest_depth_mip1, iPxPos, 0). x;
+}
+         float SampleFarthestDepthMip1(vec2 fUV)
+{
+    return textureLod(r_farthest_depth_mip1, fUV, 0.0). x;
+}
+layout(binding = 6)uniform sampler2D r_current_luma;
+         float LoadCurrentLuma(ivec2 iPxPos)
+{
+    return texelFetch(r_current_luma, iPxPos, 0). r;
+}
+         float SampleCurrentLuma(vec2 uv)
+{
+    return textureLod(r_current_luma, uv, 0.0). r;
+}
+layout(binding = 8, r16f)uniform image2D rw_luma_instability;
+void StoreLumaInstability(ivec2 iPxPos, float fLumaInstability)
+{
+    imageStore(rw_luma_instability, iPxPos, vec4(fLumaInstability, 0.0, 0.0, 0.0));
+}
+layout(binding = 2)uniform sampler2D r_dilated_motion_vectors;
+           vec2 LoadDilatedMotionVector(ivec2 iPxInput)
+{
+ return texelFetch(r_dilated_motion_vectors, iPxInput, 0). xy;
+}
+           vec2 SampleDilatedMotionVector(vec2 fUV)
+{
+    return textureLod(r_dilated_motion_vectors, fUV, 0.0). xy;
+}
+layout(binding = 0)uniform sampler2D r_input_exposure;
+         float Exposure()
+{
+          float exposure = texelFetch(r_input_exposure, ivec2(0, 0), 0). x;
+ if(exposure == 0.0){
+  exposure = 1.0;
+ }
+ return exposure;
+}
+         float SampleLanczos2Weight(float x)
+{
+    return 0.f;
+}
+layout(binding = 1)uniform sampler2D r_dilated_reactive_masks;
+           vec4 SampleDilatedReactiveMasks(vec2 fUV)
+{
+ return textureLod(r_dilated_reactive_masks, fUV, 0.0);
+}
+layout(binding = 3)uniform sampler2D r_frame_info;
+           vec4 FrameInfo()
+{
+    return texelFetch(r_frame_info, ivec2(0, 0), 0);
+}
+           const float FSR3UPSCALER_FP16_MIN = 6.10e-05f;
+           const float FSR3UPSCALER_FP16_MAX = 65504.0f;
+           const float FSR3UPSCALER_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_TONEMAP_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_FP32_MAX = 3.402823466e+38f;
+           const float FSR3UPSCALER_FP32_MIN = 1.175494351e-38f;
+           const float fReconstructedDepthBilinearWeightThreshold = FSR3UPSCALER_EPSILON * 10;
+         float ReconstructedDepthMvPxThreshold(float fNearestDepthInMeters)
+{
+    return ffxLerp(0.25f, 0.75f, ffxSaturate(fNearestDepthInMeters / 100.0f));
+}
+           const float fUpsampleLanczosWeightScale = 1.0f / 16.0f;
+           const float fAverageLanczosWeightPerFrame = 0.74f * fUpsampleLanczosWeightScale;
+           const float fAccumulationMaxOnMotion = 3.0f * fUpsampleLanczosWeightScale;
+           const int iShadingChangeMipStart = 0;
+           const float fShadingChangeSamplePow = 1.0f / 1.0f;
+           const float fLockThreshold = 1.0f;
+           const float fLockMax = 2.0f;
+           const int REACTIVE = 0;
+           const int DISOCCLUSION = 1;
+           const int SHADING_CHANGE = 2;
+           const int ACCUMULAION = 3;
+           const int FRAME_INFO_EXPOSURE = 0;
+           const int FRAME_INFO_LOG_LUMA = 1;
+           const int FRAME_INFO_SCENE_AVERAGE_LUMA = 2;
+         bool TonemapFirstFrame()
+{
+    const bool bEnabled = true;
+    return FrameIndex()== 0 && bEnabled;
+}
+         float AverageLanczosWeightPerFrame()
+{
+    return 0.74f;
+}
+         ivec2 ShadingChangeRenderSize()
+{
+    return ivec2(RenderSize()* 0.5f);
+}
+         ivec2 ShadingChangeMaxRenderSize()
+{
+    return ivec2(MaxRenderSize()* 0.5f);
+}
+         ivec2 PreviousFrameShadingChangeRenderSize()
+{
+    return ivec2(PreviousFrameRenderSize()* 0.5f);
+}
+         float SceneAverageLuma()
+{
+    return FrameInfo()[FRAME_INFO_SCENE_AVERAGE_LUMA];
+#include "fsr3/fsr3_common_post.glsl"
+struct LumaInstabilityFactorData
+{
+               vec4 fLumaHistory;
+             float fLumaInstabilityFactor;
+};
+LumaInstabilityFactorData ComputeLumaInstabilityFactor(LumaInstabilityFactorData data, float fCurrentFrameLuma, float fFarthestDepthInMeters)
+{
+    const int N_MINUS_1 = 0;
+    const int N_MINUS_2 = 1;
+    const int N_MINUS_3 = 2;
+    const int N_MINUS_4 = 3;
+             float fLumaInstability = 0.0f;
+    const float fDiffs0 =(fCurrentFrameLuma - data . fLumaHistory[N_MINUS_1]);
+    const float fSimilarity0 = MinDividedByMax(fCurrentFrameLuma, data . fLumaHistory[N_MINUS_1], 1.0f);
+             float fMaxSimilarity = fSimilarity0;
+    if(fSimilarity0 < 1.0f){
+        for(int i = N_MINUS_2;i <= N_MINUS_4;i ++){
+            const float fDiffs1 =(fCurrentFrameLuma - data . fLumaHistory[i]);
+            const float fSimilarity1 = MinDividedByMax(fCurrentFrameLuma, data . fLumaHistory[i]);
+            if(sign(fDiffs0)== sign(fDiffs1)){
+                fMaxSimilarity = ffxMax(fMaxSimilarity, fSimilarity1);
+            }
+        }
+        fLumaInstability = float(fMaxSimilarity > fSimilarity0);
+    }
+    data . fLumaHistory[N_MINUS_4]= data . fLumaHistory[N_MINUS_3];
+    data . fLumaHistory[N_MINUS_3]= data . fLumaHistory[N_MINUS_2];
+    data . fLumaHistory[N_MINUS_2]= data . fLumaHistory[N_MINUS_1];
+    data . fLumaHistory[N_MINUS_1]= fCurrentFrameLuma;
+    data . fLumaHistory /= Exposure();
+    data . fLumaInstabilityFactor = fLumaInstability * float(data . fLumaHistory[N_MINUS_4]!= 0);
+    return data;
+}
+void LumaInstability(ivec2 iPxPos)
+{
+    LumaInstabilityFactorData data;
+    data . fLumaInstabilityFactor = 0.0f;
+    data . fLumaHistory = vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    const vec2 fDilatedMotionVector = LoadDilatedMotionVector(iPxPos);
+    const vec2 fUv =(iPxPos + 0.5f)/ RenderSize();
+    const vec2 fUvCurrFrameJittered = fUv + Jitter()/ RenderSize();
+    const vec2 fUvPrevFrameJittered = fUv + PreviousFrameJitter()/ PreviousFrameRenderSize();
+    const vec2 fReprojectedUv = fUvPrevFrameJittered + fDilatedMotionVector;
+    if(IsUvInside(fReprojectedUv))
+    {
+        const vec2 fUvReactive_HW = ClampUv(fUvCurrFrameJittered, RenderSize(), MaxRenderSize());
+        const vec4 fDilatedReactiveMasks = SampleDilatedReactiveMasks(fUvReactive_HW);
+        const float fReactiveMask = ffxSaturate(fDilatedReactiveMasks[REACTIVE]);
+        const float fDisocclusion = ffxSaturate(fDilatedReactiveMasks[DISOCCLUSION]);
+        const float fShadingChange = ffxSaturate(fDilatedReactiveMasks[SHADING_CHANGE]);
+        const float fAccumulation = ffxSaturate(fDilatedReactiveMasks[ACCUMULAION]);
+        const bool bAccumulationFactor = fAccumulation > 0.9f;
+        const bool bComputeInstability = bAccumulationFactor;
+        if(bComputeInstability){
+            const vec2 fUv_HW = ClampUv(fUvCurrFrameJittered, RenderSize(), MaxRenderSize());
+            const float fCurrentFrameLuma = SampleCurrentLuma(fUv_HW)* Exposure();
+            const vec2 fReprojectedUv_HW = ClampUv(fReprojectedUv, PreviousFrameRenderSize(), MaxRenderSize());
+            data . fLumaHistory = SampleLumaHistory(fReprojectedUv_HW)* DeltaPreExposure()* Exposure();
+            const vec2 fFarthestDepthUv_HW = ClampUv(fUvCurrFrameJittered, RenderSize()/ 2, GetFarthestDepthMip1ResourceDimensions());
+            const float fFarthestDepthInMeters = SampleFarthestDepthMip1(fFarthestDepthUv_HW);
+            data = ComputeLumaInstabilityFactor(data, fCurrentFrameLuma, fFarthestDepthInMeters);
+            const float fVelocityWeight = 1.0f - ffxSaturate(Get4KVelocity(fDilatedMotionVector)/ 20.0f);
+            data . fLumaInstabilityFactor *= fVelocityWeight *(1.0f - fDisocclusion)*(1.0f - fReactiveMask)*(1.0f - fShadingChange);
+        }
+    }
+    StoreLumaHistory(iPxPos, data . fLumaHistory);
+    StoreLumaInstability(iPxPos, data . fLumaInstabilityFactor);
+}
+                            layout(local_size_x = 8, local_size_y = 8, local_size_z = 1)in;
+void main()
+{
+    LumaInstability(ivec2(gl_GlobalInvocationID . xy));
+}

@@ -1,0 +1,158 @@
+
+#version 450
+// FidelityFX Super Resolution 3.1 upscaler, pass "accumulate", ported to OpenGL for betapt.
+// Generated from AMD FidelityFX SDK v1.1.4 (MIT licence, see FSR3-LICENSE.txt) by scripts/fsr3gl/convert.py
+#include "fsr3/fsr3_common_head.glsl"
+    layout(binding = 12, std140)uniform cbFSR3UPSCALER_t
+#include "fsr3/fsr3_common_cb.glsl"
+layout(binding = 8)uniform sampler2D r_input_color_jittered;
+           vec3 LoadInputColor(ivec2 iPxPos)
+{
+ return texelFetch(r_input_color_jittered, iPxPos, 0). rgb;
+}
+           vec3 SampleInputColor(vec2 fUV)
+{
+ return textureLod(r_input_color_jittered, fUV, 0.0). rgb;
+}
+layout(binding = 3)uniform sampler2D r_internal_upscaled_color;
+           vec4 LoadHistory(ivec2 iPxHistory)
+{
+ return texelFetch(r_internal_upscaled_color, iPxHistory, 0);
+}
+           vec4 SampleHistory(vec2 fUV)
+{
+    return textureLod(r_internal_upscaled_color, fUV, 0.0);
+}
+layout(binding = 9, rgba16f)writeonly uniform image2D rw_internal_upscaled_color;
+void StoreReprojectedHistory(ivec2 iPxHistory, vec4 fHistory)
+{
+ imageStore(rw_internal_upscaled_color, iPxHistory, fHistory);
+}
+void StoreInternalColorAndWeight(ivec2 iPxPos, vec4 fColorAndWeight)
+{
+ imageStore(rw_internal_upscaled_color, iPxPos, fColorAndWeight);
+}
+layout(binding = 10, rgba16f)writeonly uniform image2D rw_upscaled_output;
+void StoreUpscaledOutput(ivec2 iPxPos, vec3 fColor)
+{
+    imageStore(rw_upscaled_output, iPxPos, vec4(fColor, 1.0));
+}
+layout(binding = 5)uniform sampler2D r_farthest_depth_mip1;
+         ivec2 GetFarthestDepthMip1ResourceDimensions()
+{
+ return textureSize(r_farthest_depth_mip1, 0). xy;
+}
+         float LoadFarthestDepthMip1(ivec2 iPxPos)
+{
+    return texelFetch(r_farthest_depth_mip1, iPxPos, 0). x;
+}
+         float SampleFarthestDepthMip1(vec2 fUV)
+{
+    return textureLod(r_farthest_depth_mip1, fUV, 0.0). x;
+}
+layout(binding = 6)uniform sampler2D r_current_luma;
+         float LoadCurrentLuma(ivec2 iPxPos)
+{
+    return texelFetch(r_current_luma, iPxPos, 0). r;
+}
+         float SampleCurrentLuma(vec2 uv)
+{
+    return textureLod(r_current_luma, uv, 0.0). r;
+}
+layout(binding = 7)uniform sampler2D r_luma_instability;
+         float SampleLumaInstability(vec2 uv)
+{
+    return textureLod(r_luma_instability, uv, 0.0). x;
+}
+layout(binding = 11, r8)uniform image2D rw_new_locks;
+         float LoadRwNewLocks(ivec2 iPxPos)
+{
+ return imageLoad(rw_new_locks, iPxPos). r;
+}
+void StoreNewLocks(ivec2 iPxPos, float newLock)
+{
+ imageStore(rw_new_locks, iPxPos, vec4(newLock, 0, 0, 0));
+}
+layout(binding = 2)uniform sampler2D r_dilated_motion_vectors;
+           vec2 LoadDilatedMotionVector(ivec2 iPxInput)
+{
+ return texelFetch(r_dilated_motion_vectors, iPxInput, 0). xy;
+}
+           vec2 SampleDilatedMotionVector(vec2 fUV)
+{
+    return textureLod(r_dilated_motion_vectors, fUV, 0.0). xy;
+}
+layout(binding = 0)uniform sampler2D r_input_exposure;
+         float Exposure()
+{
+          float exposure = texelFetch(r_input_exposure, ivec2(0, 0), 0). x;
+ if(exposure == 0.0){
+  exposure = 1.0;
+ }
+ return exposure;
+}
+layout(binding = 4)uniform sampler2D r_lanczos_lut;
+         float SampleLanczos2Weight(float x)
+{
+ return textureLod(r_lanczos_lut, vec2(x / 2.0, 0.5), 0.0). x;
+}
+layout(binding = 1)uniform sampler2D r_dilated_reactive_masks;
+           vec4 SampleDilatedReactiveMasks(vec2 fUV)
+{
+ return textureLod(r_dilated_reactive_masks, fUV, 0.0);
+}
+           const float FSR3UPSCALER_FP16_MIN = 6.10e-05f;
+           const float FSR3UPSCALER_FP16_MAX = 65504.0f;
+           const float FSR3UPSCALER_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_TONEMAP_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_FP32_MAX = 3.402823466e+38f;
+           const float FSR3UPSCALER_FP32_MIN = 1.175494351e-38f;
+           const float fReconstructedDepthBilinearWeightThreshold = FSR3UPSCALER_EPSILON * 10;
+         float ReconstructedDepthMvPxThreshold(float fNearestDepthInMeters)
+{
+    return ffxLerp(0.25f, 0.75f, ffxSaturate(fNearestDepthInMeters / 100.0f));
+}
+           const float fUpsampleLanczosWeightScale = 1.0f / 16.0f;
+           const float fAverageLanczosWeightPerFrame = 0.74f * fUpsampleLanczosWeightScale;
+           const float fAccumulationMaxOnMotion = 3.0f * fUpsampleLanczosWeightScale;
+           const int iShadingChangeMipStart = 0;
+           const float fShadingChangeSamplePow = 1.0f / 1.0f;
+           const float fLockThreshold = 1.0f;
+           const float fLockMax = 2.0f;
+           const int REACTIVE = 0;
+           const int DISOCCLUSION = 1;
+           const int SHADING_CHANGE = 2;
+           const int ACCUMULAION = 3;
+           const int FRAME_INFO_EXPOSURE = 0;
+           const int FRAME_INFO_LOG_LUMA = 1;
+           const int FRAME_INFO_SCENE_AVERAGE_LUMA = 2;
+         bool TonemapFirstFrame()
+{
+    const bool bEnabled = true;
+    return FrameIndex()== 0 && bEnabled;
+}
+         float AverageLanczosWeightPerFrame()
+{
+    return 0.74f;
+}
+         ivec2 ShadingChangeRenderSize()
+{
+    return ivec2(RenderSize()* 0.5f);
+}
+         ivec2 ShadingChangeMaxRenderSize()
+{
+    return ivec2(MaxRenderSize()* 0.5f);
+}
+         ivec2 PreviousFrameShadingChangeRenderSize()
+{
+    return ivec2(PreviousFrameRenderSize()* 0.5f);
+#include "fsr3/fsr3_common_post.glsl"
+#include "fsr3/fsr3_accumulate_body.glsl"
+    StoreUpscaledOutput(iPxHrPos, data . fHistoryColor);
+    StoreNewLocks(iPxHrPos, 0);
+}
+                            layout(local_size_x = 8, local_size_y = 8, local_size_z = 1)in;
+void main()
+{
+    Accumulate(ivec2(gl_GlobalInvocationID . xy));
+}

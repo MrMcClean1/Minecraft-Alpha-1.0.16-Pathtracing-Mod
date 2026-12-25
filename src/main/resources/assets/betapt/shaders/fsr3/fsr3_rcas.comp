@@ -1,0 +1,293 @@
+
+#version 450
+// FidelityFX Super Resolution 3.1 upscaler, pass "rcas", ported to OpenGL for betapt.
+// Generated from AMD FidelityFX SDK v1.1.4 (MIT licence, see FSR3-LICENSE.txt) by scripts/fsr3gl/convert.py
+#include "fsr3/fsr3_common_head.glsl"
+    layout(binding = 3, std140)uniform cbFSR3UPSCALER_t
+#include "fsr3/fsr3_common_cb.glsl"
+layout(binding = 4, std140)uniform cbRCAS_t
+{
+              uvec4 rcasConfig;
+} cbRCAS;
+          uvec4 RCASConfig()
+{
+    return cbRCAS . rcasConfig;
+}
+layout(binding = 1)uniform sampler2D r_rcas_input;
+           vec4 LoadRCAS_Input(ivec2 iPxPos)
+{
+    return texelFetch(r_rcas_input, iPxPos, 0);
+}
+           vec3 SampleRCAS_Input(vec2 fUV)
+{
+    return textureLod(r_rcas_input, fUV, 0.0). rgb;
+}
+layout(binding = 2, rgba16f)writeonly uniform image2D rw_upscaled_output;
+void StoreUpscaledOutput(ivec2 iPxPos, vec3 fColor)
+{
+    imageStore(rw_upscaled_output, iPxPos, vec4(fColor, 1.0));
+}
+layout(binding = 0)uniform sampler2D r_input_exposure;
+         float Exposure()
+{
+          float exposure = texelFetch(r_input_exposure, ivec2(0, 0), 0). x;
+ if(exposure == 0.0){
+  exposure = 1.0;
+ }
+ return exposure;
+}
+         float SampleLanczos2Weight(float x)
+{
+    return 0.f;
+}
+           const float FSR3UPSCALER_FP16_MIN = 6.10e-05f;
+           const float FSR3UPSCALER_FP16_MAX = 65504.0f;
+           const float FSR3UPSCALER_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_TONEMAP_EPSILON = FSR3UPSCALER_FP16_MIN;
+           const float FSR3UPSCALER_FP32_MAX = 3.402823466e+38f;
+           const float FSR3UPSCALER_FP32_MIN = 1.175494351e-38f;
+           const float fReconstructedDepthBilinearWeightThreshold = FSR3UPSCALER_EPSILON * 10;
+         float ReconstructedDepthMvPxThreshold(float fNearestDepthInMeters)
+{
+    return ffxLerp(0.25f, 0.75f, ffxSaturate(fNearestDepthInMeters / 100.0f));
+}
+           const float fUpsampleLanczosWeightScale = 1.0f / 16.0f;
+           const float fAverageLanczosWeightPerFrame = 0.74f * fUpsampleLanczosWeightScale;
+           const float fAccumulationMaxOnMotion = 3.0f * fUpsampleLanczosWeightScale;
+           const int iShadingChangeMipStart = 0;
+           const float fShadingChangeSamplePow = 1.0f / 1.0f;
+           const float fLockThreshold = 1.0f;
+           const float fLockMax = 2.0f;
+           const int REACTIVE = 0;
+           const int DISOCCLUSION = 1;
+           const int SHADING_CHANGE = 2;
+           const int ACCUMULAION = 3;
+           const int FRAME_INFO_EXPOSURE = 0;
+           const int FRAME_INFO_LOG_LUMA = 1;
+           const int FRAME_INFO_SCENE_AVERAGE_LUMA = 2;
+         bool TonemapFirstFrame()
+{
+    const bool bEnabled = true;
+    return FrameIndex()== 0 && bEnabled;
+}
+         float AverageLanczosWeightPerFrame()
+{
+    return 0.74f;
+}
+         ivec2 ShadingChangeRenderSize()
+{
+    return ivec2(RenderSize()* 0.5f);
+}
+         ivec2 ShadingChangeMaxRenderSize()
+{
+    return ivec2(MaxRenderSize()* 0.5f);
+}
+         ivec2 PreviousFrameShadingChangeRenderSize()
+{
+    return ivec2(PreviousFrameRenderSize()* 0.5f);
+#include "fsr3/fsr3_common_post.glsl"
+void WriteUpscaledOutput(uvec2 iPxHrPos, vec3 fUpscaledColor)
+{
+    StoreUpscaledOutput(ivec2(iPxHrPos), fUpscaledColor);
+}
+               vec4 FsrRcasLoadF(ivec2 p)
+    {
+                   vec4 fColor = LoadRCAS_Input(p);
+        fColor . rgb *= Exposure();
+        return fColor;
+    }
+    void FsrRcasInputF(inout float r, inout float g, inout float b){ }
+           void ffxFsrPopulateEasuConstants(
+                      inout uvec4 con0,
+                      inout uvec4 con1,
+                      inout uvec4 con2,
+                      inout uvec4 con3,
+                   in float inputViewportInPixelsX,
+                   in float inputViewportInPixelsY,
+                   in float inputSizeInPixelsX,
+                   in float inputSizeInPixelsY,
+                   in float outputSizeInPixelsX,
+                   in float outputSizeInPixelsY)
+{
+    con0[0]= ffxAsUInt32(inputViewportInPixelsX * ffxReciprocal(outputSizeInPixelsX));
+    con0[1]= ffxAsUInt32(inputViewportInPixelsY * ffxReciprocal(outputSizeInPixelsY));
+    con0[2]= ffxAsUInt32(float(0.5)* inputViewportInPixelsX * ffxReciprocal(outputSizeInPixelsX)- float(0.5));
+    con0[3]= ffxAsUInt32(float(0.5)* inputViewportInPixelsY * ffxReciprocal(outputSizeInPixelsY)- float(0.5));
+    con1[0]= ffxAsUInt32(ffxReciprocal(inputSizeInPixelsX));
+    con1[1]= ffxAsUInt32(ffxReciprocal(inputSizeInPixelsY));
+    con1[2]= ffxAsUInt32(float(1.0)* ffxReciprocal(inputSizeInPixelsX));
+    con1[3]= ffxAsUInt32(float(- 1.0)* ffxReciprocal(inputSizeInPixelsY));
+    con2[0]= ffxAsUInt32(float(- 1.0)* ffxReciprocal(inputSizeInPixelsX));
+    con2[1]= ffxAsUInt32(float(2.0)* ffxReciprocal(inputSizeInPixelsY));
+    con2[2]= ffxAsUInt32(float(1.0)* ffxReciprocal(inputSizeInPixelsX));
+    con2[3]= ffxAsUInt32(float(2.0)* ffxReciprocal(inputSizeInPixelsY));
+    con3[0]= ffxAsUInt32(float(0.0)* ffxReciprocal(inputSizeInPixelsX));
+    con3[1]= ffxAsUInt32(float(4.0)* ffxReciprocal(inputSizeInPixelsY));
+    con3[2]= con3[3]= 0;
+}
+           void ffxFsrPopulateEasuConstantsOffset(
+                      inout uvec4 con0,
+                      inout uvec4 con1,
+                      inout uvec4 con2,
+                      inout uvec4 con3,
+                   in float inputViewportInPixelsX,
+                   in float inputViewportInPixelsY,
+                   in float inputSizeInPixelsX,
+                   in float inputSizeInPixelsY,
+                   in float outputSizeInPixelsX,
+                   in float outputSizeInPixelsY,
+                   in float inputOffsetInPixelsX,
+                   in float inputOffsetInPixelsY)
+{
+    ffxFsrPopulateEasuConstants(
+        con0,
+        con1,
+        con2,
+        con3,
+        inputViewportInPixelsX,
+        inputViewportInPixelsY,
+        inputSizeInPixelsX,
+        inputSizeInPixelsY,
+        outputSizeInPixelsX,
+        outputSizeInPixelsY);
+    con0[2]= ffxAsUInt32(float(0.5)* inputViewportInPixelsX * ffxReciprocal(outputSizeInPixelsX)- float(0.5)+ inputOffsetInPixelsX);
+    con0[3]= ffxAsUInt32(float(0.5)* inputViewportInPixelsY * ffxReciprocal(outputSizeInPixelsY)- float(0.5)+ inputOffsetInPixelsY);
+}
+            void FsrRcasCon(uvec4 con,
+                                     float sharpness)
+ {
+     sharpness = exp2(- sharpness);
+                vec2 hSharp = { sharpness, sharpness };
+     con[0]= ffxAsUInt32(sharpness);
+     con[1]= ffxPackHalf2x16(hSharp);
+     con[2]= 0;
+     con[3]= 0;
+ }
+            vec4 FsrRcasLoadF(ivec2 p);
+ void FsrRcasInputF(inout float r, inout float g, inout float b);
+ void FsrRcasF(out float pixR,
+               out float pixG,
+               out float pixB,
+                         uvec2 ip,
+                         uvec4 con)
+ {
+              ivec2 sp = ivec2(ip);
+                vec3 b = FsrRcasLoadF(sp + ivec2(0, - 1)). rgb;
+                vec3 d = FsrRcasLoadF(sp + ivec2(- 1, 0)). rgb;
+                vec3 e = FsrRcasLoadF(sp). rgb;
+                vec3 f = FsrRcasLoadF(sp + ivec2(1, 0)). rgb;
+                vec3 h = FsrRcasLoadF(sp + ivec2(0, 1)). rgb;
+              float bR = b . r;
+              float bG = b . g;
+              float bB = b . b;
+              float dR = d . r;
+              float dG = d . g;
+              float dB = d . b;
+              float eR = e . r;
+              float eG = e . g;
+              float eB = e . b;
+              float fR = f . r;
+              float fG = f . g;
+              float fB = f . b;
+              float hR = h . r;
+              float hG = h . g;
+              float hB = h . b;
+     FsrRcasInputF(bR, bG, bB);
+     FsrRcasInputF(dR, dG, dB);
+     FsrRcasInputF(eR, eG, eB);
+     FsrRcasInputF(fR, fG, fB);
+     FsrRcasInputF(hR, hG, hB);
+              float bL = bB * float(0.5)+(bR * float(0.5)+ bG);
+              float dL = dB * float(0.5)+(dR * float(0.5)+ dG);
+              float eL = eB * float(0.5)+(eR * float(0.5)+ eG);
+              float fL = fB * float(0.5)+(fR * float(0.5)+ fG);
+              float hL = hB * float(0.5)+(hR * float(0.5)+ hG);
+              float nz = float(0.25)* bL + float(0.25)* dL + float(0.25)* fL + float(0.25)* hL - eL;
+     nz = ffxSaturate(abs(nz)* ffxApproximateReciprocalMedium(ffxMax3(ffxMax3(bL, dL, eL), fL, hL)- ffxMin3(ffxMin3(bL, dL, eL), fL, hL)));
+     nz = float(- 0.5)* nz + float(1.0);
+              float mn4R = ffxMin(ffxMin3(bR, dR, fR), hR);
+              float mn4G = ffxMin(ffxMin3(bG, dG, fG), hG);
+              float mn4B = ffxMin(ffxMin3(bB, dB, fB), hB);
+              float mx4R = max(ffxMax3(bR, dR, fR), hR);
+              float mx4G = max(ffxMax3(bG, dG, fG), hG);
+              float mx4B = max(ffxMax3(bB, dB, fB), hB);
+                vec2 peakC = vec2(1.0, - 1.0 * 4.0);
+              float hitMinR = mn4R * ffxReciprocal(float(4.0)* mx4R);
+              float hitMinG = mn4G * ffxReciprocal(float(4.0)* mx4G);
+              float hitMinB = mn4B * ffxReciprocal(float(4.0)* mx4B);
+              float hitMaxR =(peakC . x - mx4R)* ffxReciprocal(float(4.0)* mn4R + peakC . y);
+              float hitMaxG =(peakC . x - mx4G)* ffxReciprocal(float(4.0)* mn4G + peakC . y);
+              float hitMaxB =(peakC . x - mx4B)* ffxReciprocal(float(4.0)* mn4B + peakC . y);
+              float lobeR = max(- hitMinR, hitMaxR);
+              float lobeG = max(- hitMinG, hitMaxG);
+              float lobeB = max(- hitMinB, hitMaxB);
+              float lobe = max(float(-(0.25 -(1.0 / 16.0))), ffxMin(ffxMax3(lobeR, lobeG, lobeB), float(0.0)))* ffxAsFloat
+     (con . x);
+     lobe *= nz;
+              float rcpL = ffxApproximateReciprocalMedium(float(4.0)* lobe + float(1.0));
+     pixR =(lobe * bR + lobe * dR + lobe * hR + lobe * fR + eR)* rcpL;
+     pixG =(lobe * bG + lobe * dG + lobe * hG + lobe * fG + eG)* rcpL;
+     pixB =(lobe * bB + lobe * dB + lobe * hB + lobe * fB + eB)* rcpL;
+     return;
+ }
+ void FsrLfgaF(inout vec3 c, vec3 t, float a)
+ {
+     c +=(t * ffxBroadcast3(a))* ffxMin(ffxBroadcast3(1.0)- c, c);
+ }
+ void FsrSrtmF(inout vec3 c)
+ {
+     c *= ffxBroadcast3(ffxReciprocal(ffxMax3(c . r, c . g, c . b)+ float(1.0)));
+ }
+ void FsrSrtmInvF(inout vec3 c){ c *= ffxBroadcast3(ffxReciprocal(max(float(1.0 / 32768.0), float(1.0)- ffxMax3(c . r, c . g, c . b))));}
+          float FsrTepdDitF(uvec2 p, uint f)
+ {
+              float x = float(p . x + f);
+              float y = float(p . y);
+              float a = float((1.0 + ffxSqrt(5.0f))/ 2.0);
+              float b = float(1.0 / 3.69);
+     x = x * a +(y * b);
+     return ffxFract(x);
+ }
+ void FsrTepdC8F(inout vec3 c, float dit)
+ {
+                vec3 n = ffxSqrt(c);
+     n = floor(n * ffxBroadcast3(255.0))* ffxBroadcast3(1.0 / 255.0);
+                vec3 a = n * n;
+                vec3 b = n + ffxBroadcast3(1.0 / 255.0);
+     b = b * b;
+                vec3 r =(c - b)* ffxApproximateReciprocalMedium(a - b);
+     c = ffxSaturate(n + ffxIsGreaterThanZero(ffxBroadcast3(dit)- r)* ffxBroadcast3(1.0 / 255.0));
+ }
+ void FsrTepdC10F(inout vec3 c, float dit)
+ {
+                vec3 n = ffxSqrt(c);
+     n = floor(n * ffxBroadcast3(1023.0))* ffxBroadcast3(1.0 / 1023.0);
+                vec3 a = n * n;
+                vec3 b = n + ffxBroadcast3(1.0 / 1023.0);
+     b = b * b;
+                vec3 r =(c - b)* ffxApproximateReciprocalMedium(a - b);
+     c = ffxSaturate(n + ffxIsGreaterThanZero(ffxBroadcast3(dit)- r)* ffxBroadcast3(1.0 / 1023.0));
+ }
+    void CurrFilter(uvec2 pos)
+    {
+                   vec3 c;
+        FsrRcasF(c . r, c . g, c . b, pos, RCASConfig());
+        c /= Exposure();
+        WriteUpscaledOutput(pos, c);
+    }
+void RCAS(uvec3 LocalThreadId, uvec3 WorkGroupId, uvec3 Dtid)
+{
+              uvec2 gxy = ffxRemapForQuad(LocalThreadId . x)+ uvec2(WorkGroupId . x << 4u, WorkGroupId . y << 4u);
+    CurrFilter(uvec2(gxy));
+    gxy . x += 8u;
+    CurrFilter(uvec2(gxy));
+    gxy . y += 8u;
+    CurrFilter(uvec2(gxy));
+    gxy . x -= 8u;
+    CurrFilter(uvec2(gxy));
+}
+                            layout(local_size_x = 64, local_size_y = 1, local_size_z = 1)in;
+void main()
+{
+    RCAS(gl_LocalInvocationID . xyz, gl_WorkGroupID . xyz, gl_GlobalInvocationID . xyz);
+}
