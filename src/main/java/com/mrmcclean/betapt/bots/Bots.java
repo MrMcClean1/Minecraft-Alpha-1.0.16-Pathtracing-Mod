@@ -38,7 +38,7 @@ public final class Bots {
     /** Called once from the mod's initializer: the bot's entity class (saved as "ClassicBot") and how to make one. */
     public static void setup(Class<? extends BotEntity> cls, Function<World, BotEntity> make) {
         factory = make;
-        com.mrmcclean.betapt.bots.mixin.EntityRegistryInvoker.classicbots$register(cls, "ClassicBot", 120);
+        com.mrmcclean.betapt.bots.mixin.EntityRegistryInvoker.classicbots$register(cls, "ClassicBot");
         init();
     }
 
