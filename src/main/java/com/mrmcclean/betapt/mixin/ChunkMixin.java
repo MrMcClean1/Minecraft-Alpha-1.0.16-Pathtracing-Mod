@@ -1,6 +1,9 @@
 package com.mrmcclean.betapt.mixin;
 
 import com.mrmcclean.betapt.render.VoxelWorld;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockWithBlockEntity;
+import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.world.chunk.WorldChunk;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -46,5 +49,15 @@ public class ChunkMixin {
     private void betapt$onUnload(CallbackInfo ci) {
         // A16-05 / A112-04: Evict unloaded chunk state cleanly to avoid Far render-distance leaks
         VoxelWorld.markDirty((WorldChunk) (Object) this);
+    }
+
+    @Inject(method = "getBlockEntityAt", at = @At("HEAD"), cancellable = true)
+    private void alphapt$safeGetBlockEntityAt(int x, int y, int z, CallbackInfoReturnable<BlockEntity> cir) {
+        // Alpha a1.0.16 casts Block.BY_ID[id] to BlockWithBlockEntity without checking instanceof; return null safely
+        WorldChunk self = (WorldChunk) (Object) this;
+        int id = self.getBlockAt(x, y, z);
+        if (id <= 0 || id >= Block.BY_ID.length || !(Block.BY_ID[id] instanceof BlockWithBlockEntity)) {
+            cir.setReturnValue(null);
+        }
     }
 }

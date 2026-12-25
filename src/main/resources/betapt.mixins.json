@@ -35,6 +35,8 @@
     "EntityLightMixin",
     "AlphaDurabilityFixMixin",
     "AlphaSoundFixMixin",
+    "LocalSoundLoaderMixin",
+    "F5CameraAlignMixin",
     "WorldRendererAccessor",
     "ScreenAccessor",
     "GameOptionsMixin",
