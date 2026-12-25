@@ -16,21 +16,21 @@ import paulscode.sound.SoundSystem;
  */
 @Mixin(SoundEngine.class)
 public abstract class AlphaSoundFixMixin {
-    @Shadow private static SoundSystem system;
-    @Shadow private static boolean started;
+    @Shadow private SoundSystem system;
+    @Shadow private boolean started;
 
     @Inject(method = "play(Ljava/lang/String;FFFFF)V", at = @At("HEAD"), cancellable = true)
     private void alphapt$guardPlay3d(String id, float x, float y, float z, float vol, float pitch, CallbackInfo ci) {
-        if (!started || system == null || id == null) ci.cancel();
+        if (!this.started || this.system == null || id == null) ci.cancel();
     }
 
     @Inject(method = "play(Ljava/lang/String;FF)V", at = @At("HEAD"), cancellable = true)
     private void alphapt$guardPlayUi(String id, float vol, float pitch, CallbackInfo ci) {
-        if (!started || system == null || id == null) ci.cancel();
+        if (!this.started || this.system == null || id == null) ci.cancel();
     }
 
     @Inject(method = "update", at = @At("HEAD"), cancellable = true)
     private void alphapt$guardListenerUpdate(MobEntity listener, float tickDelta, CallbackInfo ci) {
-        if (!started || system == null) ci.cancel();
+        if (!this.started || this.system == null) ci.cancel();
     }
 }
