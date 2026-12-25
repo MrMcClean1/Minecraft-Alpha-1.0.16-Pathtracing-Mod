@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "alphapt",
   "version": "${version}",
-  "name": "Alpha Path Tracer",
-  "description": "Path-traced rendering for Minecraft Alpha 1.1.2_01.",
+  "name": "Alpha 1.0.16 Path Tracer",
+  "description": "Path-traced rendering for Minecraft Alpha 1.0.16.",
   "authors": [
     "MrMcClean"
   ],
@@ -20,7 +20,7 @@
     "betapt.bots.mixins.json"
   ],
   "depends": {
-    "minecraft": "1.0.0-alpha.1.2.1",
+    "minecraft": "1.0.0-alpha.0.16",
     "java": ">=17"
   }
 }
